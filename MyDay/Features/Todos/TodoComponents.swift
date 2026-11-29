@@ -215,9 +215,11 @@ struct CategoryChipBar: View {
         #endif
         .sheet(isPresented: $showsReorder) {
             let standard = CategoryOrder.arrange(customs: customs, hidden: hiddenCategories, order: "")
-            ReorderCategoriesSheet(categories: arranged, standard: standard) { reordered in
+            ReorderCategoriesSheet(categories: arranged, standard: standard) { reordered, removed in
+                for choice in removed { delete(choice) }
                 // Back in My Day's own order: forget the saved one, so new categories keep their usual place.
-                let isStandard = reordered.map(\.key) == standard.map(\.key)
+                let gone = Set(removed.map(\.key))
+                let isStandard = reordered.map(\.key) == standard.filter { !gone.contains($0.key) }.map(\.key)
                 withAnimation(.snappy) { categoryOrder = isStandard ? "" : CategoryOrder.stored(reordered) }
             }
         }
@@ -245,6 +247,12 @@ struct CategoryChipBar: View {
                     } label: {
                         Label("Delete “\(choice.label)”", systemImage: "trash")
                     }
+                } else {
+                    // Personal keeps the to-dos of deleted categories, so it stays.
+                    Button {} label: {
+                        Label("Personal can’t be deleted", systemImage: "lock")
+                    }
+                    .disabled(true)
                 }
             }
             .confirmationDialog("Delete “\(choice.label)”?", isPresented: deleteBinding(for: choice),
@@ -256,8 +264,7 @@ struct CategoryChipBar: View {
     }
 
     private func canDelete(_ choice: CategoryChoice) -> Bool {
-        if case .builtIn(let builtIn) = choice { return builtIn.canDelete }
-        return true
+        ReorderCategoriesSheet.canDelete(choice)
     }
 
     private func chip(_ choice: CategoryChoice) -> some View {
