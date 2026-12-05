@@ -397,7 +397,7 @@ private extension View {
         .environment(AppState())
         .environment(DataStore())
         .environment(RatingPrompt())
-        .modelContainer(for: [TaskItem.self, Priority.self, JournalEntry.self, JournalPhoto.self, JournalVoiceNote.self,
+        .modelContainer(for: [TaskItem.self, TaskPhoto.self, Priority.self, JournalEntry.self, JournalPhoto.self, JournalVoiceNote.self,
                               TaskTemplate.self],
                         inMemory: true)
 }

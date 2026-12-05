@@ -18,7 +18,7 @@ import CoreData
 enum MyDayStore {
     /// The models kept in the store.
     static let models: [any PersistentModel.Type] = [
-        TaskItem.self, Priority.self, JournalEntry.self, JournalPhoto.self, JournalVoiceNote.self,
+        TaskItem.self, TaskPhoto.self, Priority.self, JournalEntry.self, JournalPhoto.self, JournalVoiceNote.self,
         TaskTemplate.self, CustomCategory.self, ImportantDay.self
     ]
 

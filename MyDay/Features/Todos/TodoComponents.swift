@@ -652,7 +652,10 @@ struct TodoMetaLine: View {
         if task.repeatOption != .never {
             line += " 🔁"
         }
-        if task.photoThumbnail != nil {
+        let photoCount = task.photoCount
+        if photoCount > 1 {
+            line += " 📷\(photoCount)"
+        } else if photoCount == 1 {
             line += " 📷"
         }
         return line
@@ -683,8 +686,9 @@ struct TodoMetaLine: View {
         if task.repeatOption != .never {
             parts.append("repeats " + task.repeatOption.label.lowercased())
         }
-        if task.photoThumbnail != nil {
-            parts.append("has a photo")
+        let photoCount = task.photoCount
+        if photoCount > 0 {
+            parts.append(photoCount == 1 ? "has a photo" : "has \(photoCount) photos")
         }
         return parts.joined(separator: ", ")
     }

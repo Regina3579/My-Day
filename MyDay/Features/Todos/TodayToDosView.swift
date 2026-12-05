@@ -1,4 +1,5 @@
 import SwiftData
+import UIKit
 import SwiftUI
 
 /// "Today's To-Dos": the illustrated header, the day's list in soft pastel rows,
@@ -377,6 +378,24 @@ struct TodayToDosView: View {
             try? await Task.sleep(for: .seconds(0.5))
             if let shopping = (openRows + doneRows).first(where: { !$0.steps.isEmpty }) {
                 sheet = .edit(shopping, nil)
+            }
+        case "photos":
+            // Task Details for the first to-do, with three photos, its Photos row open.
+            try? await Task.sleep(for: .seconds(0.5))
+            if let first = openRows.first {
+                let names = ["HeroFriends", "TodosScene", "PriorityScene"]
+                let prepared = names.compactMap { UIImage(named: $0)?.jpegData(compressionQuality: 0.9) }
+                    .compactMap(PhotoProcessor.prepare)
+                if let lead = prepared.first {
+                    first.photoData = lead.photo
+                    first.photoThumbnail = lead.thumbnail
+                }
+                for (order, more) in prepared.dropFirst().enumerated() {
+                    let photo = TaskPhoto(imageData: more.photo, thumbnailData: more.thumbnail, order: order)
+                    context.insert(photo)
+                    photo.task = first
+                }
+                sheet = .edit(first, .photo)
             }
         case "share":
             // Shopping chosen, and its 👤+ tapped: the Share List sheet, before anyone joins.

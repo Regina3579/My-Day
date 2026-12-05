@@ -28,9 +28,13 @@ final class TaskItem {
     /// A category the person added (nil for the five built in). `categoryRaw` then stays
     /// "personal", which is what the to-do shows if that category is deleted.
     var customCategory: CustomCategory?
-    /// Optional photo the task is about (max 1600 px), stored outside the database file.
+    /// The to-do's first photo (max 1600 px), stored outside the database file. The others are
+    /// in `morePhotos`; the first stays here so to-dos saved by earlier versions keep theirs.
     @Attribute(.externalStorage) var photoData: Data?
     var photoThumbnail: Data?
+    /// Its 2nd to 6th photos, by `order`.
+    @Relationship(deleteRule: .cascade, inverse: \TaskPhoto.task)
+    var morePhotos: [TaskPhoto]? = []
     /// Smaller steps inside the to-do (＋ Add Step), in order.
     var steps: [String] = []
     /// Which of `steps` are ticked done, by position (a missing value is not done).
@@ -61,6 +65,19 @@ final class TaskItem {
         self.sortOrder = TaskItem.newestFirstOrder()
         self.createdAt = Date()
     }
+
+    /// How many photos the to-do has.
+    var photoCount: Int {
+        (photoThumbnail == nil && photoData == nil ? 0 : 1) + (morePhotos ?? []).count
+    }
+
+    /// Its 2nd to 6th photos, in order.
+    var sortedMorePhotos: [TaskPhoto] {
+        (morePhotos ?? []).sorted { $0.order < $1.order }
+    }
+
+    /// The most photos one to-do can have.
+    static let maxPhotos = 6
 
     /// A sort order that puts a to-do added now above every to-do already in the list.
     static func newestFirstOrder(at date: Date = Date()) -> Double {
@@ -249,5 +266,26 @@ enum RepeatOption: String, CaseIterable, Identifiable, Codable {
             }
             return next
         }
+    }
+}
+
+/// One of a to-do's photos after the first (see `TaskItem.morePhotos`).
+@Model
+final class TaskPhoto {
+    var id: UUID = UUID()
+    /// Full-size JPEG (max 1600 px), stored outside the database file.
+    @Attribute(.externalStorage) var imageData: Data = Data()
+    /// Small JPEG for the task sheet.
+    var thumbnailData: Data?
+    var order: Int = 0
+    var createdAt: Date = Date()
+    var task: TaskItem?
+
+    init(imageData: Data, thumbnailData: Data?, order: Int) {
+        self.id = UUID()
+        self.imageData = imageData
+        self.thumbnailData = thumbnailData
+        self.order = order
+        self.createdAt = Date()
     }
 }

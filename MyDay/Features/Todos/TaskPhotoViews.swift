@@ -60,43 +60,32 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// A to-do's photo, full screen. Pinch or double-tap to zoom.
+/// A to-do's photos, full screen: swipe between them; pinch or double-tap to zoom.
 struct PhotoViewer: View {
-    let image: UIImage?
+    let images: [UIImage?]
     @Environment(\.dismiss) private var dismiss
-    @State private var scale: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
+    @State private var page: Int
+
+    init(images: [UIImage?], startAt index: Int = 0) {
+        self.images = images
+        _page = State(initialValue: min(max(index, 0), max(images.count - 1, 0)))
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
 
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(scale * pinch)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .gesture(
-                        MagnifyGesture()
-                            .updating($pinch) { value, state, _ in state = value.magnification }
-                            .onEnded { value in
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    scale = min(max(scale * value.magnification, 1), 4)
-                                }
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            scale = scale > 1 ? 1 : 2.5
-                        }
+            if images.count > 1 {
+                TabView(selection: $page) {
+                    ForEach(images.indices, id: \.self) { index in
+                        ZoomablePhoto(image: images[index], label: "Photo \(index + 1) of \(images.count)")
+                            .tag(index)
                     }
-                    .accessibilityLabel("Task photo")
+                }
+                .tabViewStyle(.page(indexDisplayMode: .always))
+                .ignoresSafeArea(edges: .bottom)
             } else {
-                Text("This photo can't be shown.")
-                    .font(.rounded(.body, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZoomablePhoto(image: images.first ?? nil, label: "Task photo")
             }
 
             Button {
@@ -116,62 +105,167 @@ struct PhotoViewer: View {
     }
 }
 
-/// Take, choose, view, replace or remove the photo in the task sheet.
-struct TaskPhotoPanel: View {
+/// One photo in the viewer, with its own zoom.
+private struct ZoomablePhoto: View {
     let image: UIImage?
+    let label: String
+    @State private var scale: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+
+    var body: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .scaleEffect(scale * pinch)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .gesture(
+                    MagnifyGesture()
+                        .updating($pinch) { value, state, _ in state = value.magnification }
+                        .onEnded { value in
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                scale = min(max(scale * value.magnification, 1), 4)
+                            }
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        scale = scale > 1 ? 1 : 2.5
+                    }
+                }
+                .accessibilityLabel(label)
+        } else {
+            Text("This photo can't be shown.")
+                .font(.rounded(.body, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// The to-do's photos in the task sheet (up to `TaskItem.maxPhotos`): tap one to see it full
+/// size, ✕ to remove it, ＋ to take or choose more (several at once from the library).
+struct TaskPhotoPanel: View {
+    let images: [UIImage?]
     let isLoading: Bool
     let onTake: () -> Void
     let onChoose: () -> Void
-    let onView: () -> Void
-    let onRemove: () -> Void
+    let onView: (Int) -> Void
+    let onRemove: (Int) -> Void
+
+    private static let tile: CGFloat = 96
+
+    private var canAddMore: Bool { images.count < TaskItem.maxPhotos }
 
     var body: some View {
-        if isLoading {
-            ProgressView("Getting your photo…")
-                .font(.rounded(.subheadline, weight: .semibold))
-                .tint(Palette.hotPink)
-                .frame(maxWidth: .infinity, minHeight: 110)
-        } else if let image {
-            HStack(alignment: .center, spacing: 14) {
-                Button(action: onView) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 104, height: 104)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(Color.white, lineWidth: 3)
-                        )
-                        .shadow(color: Palette.hotPink.opacity(0.25), radius: 8, x: 0, y: 4)
-                }
-                .buttonStyle(PressScaleStyle())
-                .accessibilityLabel("Photo")
-                .accessibilityHint("Shows the photo full size")
-
-                VStack(alignment: .leading, spacing: 8) {
-                    PhotoActionButton(title: "View", symbol: "arrow.up.left.and.arrow.down.right", action: onView)
-                    Menu {
-                        if CameraAccess.isAvailable {
-                            Button(action: onTake) {
-                                Label { Text("Take Photo") } icon: { Image("CameraInline") }
-                            }
-                        }
-                        Button("Choose from Library", systemImage: "photo.on.rectangle", action: onChoose)
-                    } label: {
-                        PhotoActionLabel(title: "Replace", symbol: "arrow.triangle.2.circlepath")
-                    }
-                    PhotoActionButton(title: "Remove", symbol: "trash", isDestructive: true, action: onRemove)
-                }
-            }
-        } else {
+        if images.isEmpty && !isLoading {
             HStack(spacing: 10) {
                 if CameraAccess.isAvailable {
                     PhotoSourceButton(emoji: "📸", title: "Take Photo", action: onTake)
                 }
-                PhotoSourceButton(emoji: "🖼️", title: "Choose Photo", action: onChoose)
+                PhotoSourceButton(emoji: "🖼️", title: "Choose Photos", action: onChoose)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(images.indices, id: \.self) { index in
+                            photoTile(index)
+                        }
+                        if isLoading {
+                            ProgressView()
+                                .tint(Palette.hotPink)
+                                .frame(width: Self.tile, height: Self.tile)
+                                .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .fill(Color(hex: 0xFFF1F7)))
+                                .accessibilityLabel("Getting your photos")
+                        } else if canAddMore {
+                            addTile
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 2)
+                }
+                .scrollClipDisabled()
+                Text(images.count >= TaskItem.maxPhotos
+                     ? "\(images.count) of \(TaskItem.maxPhotos) photos · that's the most"
+                     : "\(images.count) of \(TaskItem.maxPhotos) photos · tap one to see it")
+                    .font(.rounded(.caption, weight: .semibold))
+                    .foregroundStyle(Palette.inkSoft)
             }
         }
+    }
+
+    private func photoTile(_ index: Int) -> some View {
+        Button {
+            onView(index)
+        } label: {
+            Group {
+                if let image = images[index] {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color(hex: 0xFFF1F7)
+                }
+            }
+            .frame(width: Self.tile, height: Self.tile)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white, lineWidth: 3)
+            )
+            .shadow(color: Palette.hotPink.opacity(0.25), radius: 6, x: 0, y: 3)
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("Photo \(index + 1) of \(images.count)")
+        .accessibilityHint("Shows the photo full size")
+        .overlay(alignment: .topTrailing) {
+            Button {
+                Haptics.tap()
+                withAnimation(.snappy) { onRemove(index) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(Palette.hotPink))
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.86))
+            .offset(x: 10, y: -10)
+            .accessibilityLabel("Remove photo \(index + 1)")
+        }
+    }
+
+    /// ＋: take a photo or choose more from the library.
+    private var addTile: some View {
+        Menu {
+            if CameraAccess.isAvailable {
+                Button(action: onTake) {
+                    Label { Text("Take Photo") } icon: { Image("CameraInline") }
+                }
+            }
+            Button("Choose from Library", systemImage: "photo.on.rectangle", action: onChoose)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .bold))
+                Text("Add")
+                    .font(.rounded(.caption, weight: .bold))
+            }
+            .foregroundStyle(Palette.hotPink)
+            .frame(width: Self.tile, height: Self.tile)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(hex: 0xFFF1F7)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Palette.bubblegum.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            )
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Add photos")
     }
 }
 
@@ -204,39 +298,5 @@ private struct PhotoSourceButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle())
-    }
-}
-
-private struct PhotoActionButton: View {
-    let title: String
-    let symbol: String
-    var isDestructive = false
-    let action: () -> Void
-
-    var body: some View {
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            PhotoActionLabel(title: title, symbol: symbol, isDestructive: isDestructive)
-        }
-        .buttonStyle(PressScaleStyle())
-    }
-}
-
-private struct PhotoActionLabel: View {
-    let title: String
-    let symbol: String
-    var isDestructive = false
-
-    var body: some View {
-        Label(title, systemImage: symbol)
-            .font(.rounded(.subheadline, weight: .bold))
-            .foregroundStyle(isDestructive ? Color(hex: 0xD7263D) : Palette.ink)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
-            .background(Capsule().fill(Color.white))
-            .overlay(Capsule().strokeBorder(Palette.bubblegum.opacity(0.3), lineWidth: 1))
-            .contentShape(Capsule())
     }
 }

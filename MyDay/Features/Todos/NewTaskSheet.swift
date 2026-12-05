@@ -33,11 +33,9 @@ struct NewTaskSheet: View {
     /// ＋ Add Step was tapped: a new step's field waits under the others.
     @State private var isAddingStep = false
     @State private var newStep = ""
-    /// Small preview of the photo (the saved one, or a newly picked one).
-    @State private var thumbnail: Data?
-    /// Full-size photo picked in this sheet.
-    @State private var newPhoto: Data?
-    @State private var photoChanged: Bool
+    /// The to-do's photos while the sheet is open, in order (the saved ones and those picked here).
+    @State private var photos: [SheetPhoto]
+    @State private var photosChanged: Bool
     @State private var expanded: TaskSheetFocus?
     @State private var detent: PresentationDetent
 
@@ -46,10 +44,12 @@ struct NewTaskSheet: View {
     @State private var showsCameraAlert = false
     @State private var showsPhotoError = false
     @State private var confirmDelete = false
-    @State private var pickerItem: PhotosPickerItem?
+    @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showsLibrary = false
     @State private var showsCamera = false
     @State private var showsViewer = false
+    /// The photo the full-size viewer opens on.
+    @State private var viewerIndex = 0
     @State private var isLoadingPhoto = false
     @FocusState private var focusedField: Field?
 
@@ -61,6 +61,18 @@ struct NewTaskSheet: View {
 
     private enum Field: Hashable {
         case title, note, step(UUID), newStep
+    }
+
+    /// One of the to-do's photos while the sheet is open.
+    private struct SheetPhoto: Identifiable {
+        let id = UUID()
+        var thumbnail: Data?
+        /// Full size, for a photo picked here. Saved photos read theirs only when needed.
+        var full: Data?
+        /// The saved photo it came from (for the 2nd to 6th), so it is kept as it is on Save.
+        var saved: TaskPhoto?
+        /// The to-do's own (first) saved photo.
+        var isTaskPhoto = false
     }
 
     /// One of the to-do's steps while the sheet is open.
@@ -110,9 +122,20 @@ struct NewTaskSheet: View {
         _steps = State(initialValue: (existing?.steps ?? []).enumerated().map { index, text in
             Step(text: text, isDone: existing.map { $0.stepsDone.indices.contains(index) && $0.stepsDone[index] } ?? false)
         })
-        _thumbnail = State(initialValue: existing?.photoThumbnail ?? draft.photo?.thumbnail)
-        _newPhoto = State(initialValue: draft.photo?.photo)
-        _photoChanged = State(initialValue: draft.photo != nil)
+        var photos: [SheetPhoto] = []
+        if let existing {
+            if existing.photoThumbnail != nil || existing.photoData != nil {
+                photos.append(SheetPhoto(thumbnail: existing.photoThumbnail, isTaskPhoto: true))
+            }
+            photos += existing.sortedMorePhotos.map {
+                SheetPhoto(thumbnail: $0.thumbnailData, saved: $0)
+            }
+        }
+        if let picked = draft.photo {
+            photos.append(SheetPhoto(thumbnail: picked.thumbnail, full: picked.photo))
+        }
+        _photos = State(initialValue: photos)
+        _photosChanged = State(initialValue: draft.photo != nil)
         _expanded = State(initialValue: focus == .title ? nil : focus)
         _detent = State(initialValue: .large)
     }
@@ -211,20 +234,22 @@ struct NewTaskSheet: View {
             .onChange(of: title) { _, newTitle in
                 hideTitleHint(for: newTitle)
             }
-            .onChange(of: pickerItem) { _, item in
-                loadPicked(item)
+            .onChange(of: pickerItems) { _, items in
+                loadPicked(items)
             }
     }
 
     /// The photo library, the camera and the full-size photo.
     private var withPhotoScreens: some View {
         withChangeHandlers
-            .photosPicker(isPresented: $showsLibrary, selection: $pickerItem, matching: .images)
+            .photosPicker(isPresented: $showsLibrary, selection: $pickerItems,
+                          maxSelectionCount: max(TaskItem.maxPhotos - photos.count, 1),
+                          selectionBehavior: .ordered, matching: .images)
             .fullScreenCover(isPresented: $showsCamera) {
                 cameraScreen
             }
             .fullScreenCover(isPresented: $showsViewer) {
-                PhotoViewer(image: viewerImage)
+                PhotoViewer(images: photos.map { viewerImage($0) }, startAt: viewerIndex)
             }
     }
 
@@ -586,9 +611,11 @@ struct NewTaskSheet: View {
     /// Photo. For a free account it opens only to see or remove a photo added before; adding one
     /// offers My Day Pro.
     private var photoRow: some View {
-        let locked = !pro.isActive && thumbnail == nil
-        let value = locked ? "👑 My Day Pro" : thumbnail == nil ? "None" : "Added"
-        return OptionRow(emoji: "📷", title: "Photo", value: value, thumbnail: thumbnailImage,
+        let locked = !pro.isActive && photos.isEmpty
+        let value = locked ? "👑 My Day Pro"
+            : photos.isEmpty ? "None" : photos.count == 1 ? "1 photo" : "\(photos.count) photos"
+        return OptionRow(emoji: "📷", title: "Photos", value: value, thumbnail: thumbnailImage,
+                         thumbnailCount: photos.count,
                          isExpanded: expanded == .photo) {
             if locked {
                 proOffer = .taskPhotos
@@ -622,19 +649,22 @@ struct NewTaskSheet: View {
 
     private var photoSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SheetLabel(text: "Photo")
+            SheetLabel(text: "Photos")
             photoPanel
         }
     }
 
     private var photoPanel: some View {
         TaskPhotoPanel(
-            image: thumbnailImage,
+            images: photos.map { $0.thumbnail.flatMap(UIImage.init(data:)) },
             isLoading: isLoadingPhoto,
             onTake: { addPhoto { takePhoto() } },
             onChoose: { addPhoto { showsLibrary = true } },
-            onView: { showsViewer = true },
-            onRemove: { removePhoto() }
+            onView: { index in
+                viewerIndex = index
+                showsViewer = true
+            },
+            onRemove: { index in removePhoto(at: index) }
         )
     }
 
@@ -749,13 +779,18 @@ struct NewTaskSheet: View {
         return reminderDate.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 
+    /// The first photo, small, on the Photos row.
     private var thumbnailImage: UIImage? {
-        thumbnail.flatMap(UIImage.init(data:))
+        photos.first?.thumbnail.flatMap(UIImage.init(data:))
     }
 
-    private var viewerImage: UIImage? {
-        let full = newPhoto ?? (photoChanged ? nil : task?.photoData)
-        return (full ?? thumbnail).flatMap(UIImage.init(data:))
+    /// A photo's full-size data, picked here or saved.
+    private func fullData(_ photo: SheetPhoto) -> Data? {
+        photo.full ?? photo.saved?.imageData ?? (photo.isTaskPhoto ? task?.photoData : nil)
+    }
+
+    private func viewerImage(_ photo: SheetPhoto) -> UIImage? {
+        (fullData(photo) ?? photo.thumbnail).flatMap(UIImage.init(data:))
     }
 
     // MARK: Actions
@@ -805,16 +840,20 @@ struct NewTaskSheet: View {
         }
     }
 
-    private func loadPicked(_ item: PhotosPickerItem?) {
-        guard let item else { return }
+    /// The photos chosen in the library, in the order they were picked.
+    private func loadPicked(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
         isLoadingPhoto = true
         Task {
-            let raw = try? await item.loadTransferable(type: Data.self)
-            let prepared = await Task.detached(priority: .userInitiated) {
-                raw.flatMap(PhotoProcessor.prepare)
-            }.value
-            finishPhoto(prepared)
-            pickerItem = nil
+            var prepared: [PhotoProcessor.Output?] = []
+            for item in items {
+                let raw = try? await item.loadTransferable(type: Data.self)
+                prepared.append(await Task.detached(priority: .userInitiated) {
+                    raw.flatMap(PhotoProcessor.prepare)
+                }.value)
+            }
+            finishPhotos(prepared)
+            pickerItems = []
         }
     }
 
@@ -825,30 +864,66 @@ struct NewTaskSheet: View {
             let prepared = await Task.detached(priority: .userInitiated) {
                 raw.flatMap(PhotoProcessor.prepare)
             }.value
-            finishPhoto(prepared)
+            finishPhotos([prepared])
         }
     }
 
-    private func finishPhoto(_ prepared: PhotoProcessor.Output?) {
+    /// Adds the photos that could be read, up to the most a to-do can have.
+    private func finishPhotos(_ prepared: [PhotoProcessor.Output?]) {
         isLoadingPhoto = false
-        guard let prepared else {
+        let added = prepared.compactMap { $0 }
+            .prefix(max(TaskItem.maxPhotos - photos.count, 0))
+            .map { SheetPhoto(thumbnail: $0.thumbnail, full: $0.photo) }
+        if prepared.contains(where: { $0 == nil }) {
             showsPhotoError = true
-            return
         }
+        guard !added.isEmpty else { return }
         withAnimation(.snappy) {
-            thumbnail = prepared.thumbnail
-            newPhoto = prepared.photo
-            photoChanged = true
+            photos += added
+            photosChanged = true
         }
         Haptics.tap()
     }
 
-    private func removePhoto() {
+    private func removePhoto(at index: Int) {
+        guard photos.indices.contains(index) else { return }
         withAnimation(.snappy) {
-            thumbnail = nil
-            newPhoto = nil
-            photoChanged = true
+            photos.remove(at: index)
+            photosChanged = true
         }
+    }
+
+    /// The first photo goes in the to-do's own photo; the others are its `morePhotos`. Saved
+    /// photos that stay are kept as they are (only their order changes), so iCloud doesn't upload
+    /// them again.
+    private func savePhotos(to saved: TaskItem) {
+        if let first = photos.first {
+            // The to-do's own photo stays as it is; any other photo that is now first moves in.
+            if !first.isTaskPhoto {
+                saved.photoData = fullData(first)
+                saved.photoThumbnail = first.thumbnail
+            }
+        } else {
+            saved.photoData = nil
+            saved.photoThumbnail = nil
+        }
+        let rest = Array(photos.dropFirst())
+        let kept = Set(rest.compactMap { $0.saved?.persistentModelID })
+        for old in saved.morePhotos ?? [] where !kept.contains(old.persistentModelID) {
+            context.delete(old)
+        }
+        var more: [TaskPhoto] = []
+        for (order, photo) in rest.enumerated() {
+            if let existing = photo.saved {
+                existing.order = order
+                more.append(existing)
+            } else if let full = fullData(photo) {
+                let added = TaskPhoto(imageData: full, thumbnailData: photo.thumbnail, order: order)
+                context.insert(added)
+                more.append(added)
+            }
+        }
+        saved.morePhotos = more
     }
 
     private func save() {
@@ -883,9 +958,8 @@ struct NewTaskSheet: View {
         let finalSteps = cleanSteps
         saved.steps = finalSteps.map(\.text)
         saved.stepsDone = finalSteps.map(\.isDone)
-        if photoChanged {
-            saved.photoData = newPhoto
-            saved.photoThumbnail = thumbnail
+        if photosChanged {
+            savePhotos(to: saved)
         }
 
         ReminderCenter.sync(saved)
@@ -931,6 +1005,8 @@ struct OptionRow<Panel: View>: View {
     let title: String
     let value: String
     var thumbnail: UIImage?
+    /// With more than one photo, a little count on the thumbnail.
+    var thumbnailCount = 1
     let isExpanded: Bool
     let toggle: () -> Void
     @ViewBuilder let panel: () -> Panel
@@ -953,6 +1029,18 @@ struct OptionRow<Panel: View>: View {
                             .scaledToFill()
                             .frame(width: 34, height: 34)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(alignment: .bottomTrailing) {
+                                if thumbnailCount > 1 {
+                                    Text("\(thumbnailCount)")
+                                        .font(.rounded(.caption2, weight: .heavy))
+                                        .foregroundStyle(Color.white)
+                                        .padding(.horizontal, 5)
+                                        .frame(minWidth: 18, minHeight: 18)
+                                        .background(Capsule().fill(Palette.hotPink))
+                                        .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
+                                        .offset(x: 6, y: 6)
+                                }
+                            }
                             .accessibilityHidden(true)
                     } else {
                         Text(crowned: value)
