@@ -283,6 +283,9 @@ enum DebugLaunchRoute {
     /// Open the first template with two to-dos ticked and Completed open
     /// ("todos-template-checklist").
     @MainActor private static var templateChecklist = false
+    /// Open the first template's first to-do with two steps, one ticked
+    /// ("todos-template-steps").
+    @MainActor private static var templateSteps = false
     /// Tick the first priority once Today's Priority appears ("priority-hearts").
     @MainActor private static var priorityTick = false
     /// Tick every priority left once Today's Priority appears ("priority-alldone").
@@ -324,6 +327,11 @@ enum DebugLaunchRoute {
     }
 
     @MainActor
+    static func takeTemplateSteps() -> Bool {
+        defer { templateSteps = false }
+        return templateSteps
+    }
+
     static func takeTemplateChecklist() -> Bool {
         defer { templateChecklist = false }
         return templateChecklist
@@ -759,6 +767,7 @@ enum DebugLaunchRoute {
             templateEdit = route == "todos-template-edit"
             templateMove = route == "todos-template-move"
             templateChecklist = route == "todos-template-checklist"
+            templateSteps = route == "todos-template-steps"
             router.open(.todos(today))
         default: break
         }

@@ -106,6 +106,13 @@ struct TemplatePickerSheet: View {
                     path = [.detail(first.id)]
                     return
                 }
+                // `todos-template-steps`: the first template's first to-do, with two steps.
+                if DebugLaunchRoute.takeTemplateSteps(), let first = templates.first, !first.items.isEmpty {
+                    first.setSteps(TemplateSteps(titles: ["Fill a big glass", "Add a slice of lemon"], done: [true]), at: 0)
+                    try? await Task.sleep(for: .seconds(0.5))
+                    path = [.detail(first.id), .item(first.id, 0)]
+                    return
+                }
                 // `todos-template-edit`: opens the first template's editor for the screenshot.
                 guard DebugLaunchRoute.takeTemplateEdit() else { return }
                 try? await Task.sleep(for: .seconds(0.5))
@@ -183,11 +190,16 @@ struct TemplatePickerSheet: View {
         case .detail(let id):
             if let template = templates.first(where: { $0.id == id }) {
                 TemplateDetailView(template: template,
-                                   onAdd: { titles in add(titles, from: template) },
-                                   onAddOne: { title in addOne(title, from: template) },
+                                   onAdd: { indices in add(indices, from: template) },
+                                   onAddOne: { index in add([index], from: template, closing: false) },
+                                   onOpen: { index in path.append(.item(id, index)) },
                                    onEdit: { path.append(.edit(id)) },
                                    onShare: { share(template) },
                                    onDelete: { delete(template) })
+            }
+        case .item(let id, let index):
+            if let template = templates.first(where: { $0.id == id }), template.items.indices.contains(index) {
+                TemplateItemView(template: template, index: index) { add([index], from: template, closing: false) }
             }
         case .edit(let id):
             if let template = templates.first(where: { $0.id == id }) {
@@ -217,22 +229,23 @@ struct TemplatePickerSheet: View {
         Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
     }
 
-    private func add(_ titles: [String], from template: TaskTemplate) {
-        guard !titles.isEmpty else { return }
-        TaskActions.add(titles: titles, category: template.category, to: day, in: context)
+    /// Adds the template's to-dos at `indices` to the day, each with its steps. Add to My Day
+    /// closes Templates; ＋ on one to-do (`closing: false`) keeps it open.
+    private func add(_ indices: [Int], from template: TaskTemplate, closing: Bool = true) {
+        let valid = indices.filter { template.items.indices.contains($0) }
+        guard !valid.isEmpty else { return }
+        TaskActions.add(titles: valid.map { template.items[$0] },
+                        steps: valid.map { template.steps(at: $0).titles },
+                        category: template.category, to: day, in: context)
+        guard closing else { return }
         Haptics.success()
-        onAdded(titles.count)
+        onAdded(valid.count)
         dismiss()
-    }
-
-    /// ＋ on one of a template's to-dos: it is added to the day and Templates stays open.
-    private func addOne(_ title: String, from template: TaskTemplate) {
-        TaskActions.add(titles: [title], category: template.category, to: day, in: context)
     }
 
     private func delete(_ template: TaskTemplate) {
         let id = template.id
-        path.removeAll { $0 == .detail(id) || $0 == .edit(id) }
+        path.removeAll { $0.templateID == id }
         withAnimation(.snappy) { context.delete(template) }
         Haptics.tap()
     }
@@ -265,8 +278,17 @@ private struct TemplateDropDelegate: DropDelegate {
 
 enum TemplateRoute: Hashable {
     case detail(UUID)
+    /// One to-do of a template, with its steps.
+    case item(UUID, Int)
     case edit(UUID)
     case create
+
+    var templateID: UUID? {
+        switch self {
+        case .detail(let id), .item(let id, _), .edit(let id): id
+        case .create: nil
+        }
+    }
 }
 
 // MARK: - Cards
@@ -502,10 +524,12 @@ private struct NewTemplateCard: View {
 /// not done yet. Edit and Delete sit at the top.
 private struct TemplateDetailView: View {
     let template: TaskTemplate
-    /// Adds these to-dos to the day and closes Templates.
-    let onAdd: ([String]) -> Void
+    /// Adds the to-dos at these positions to the day and closes Templates.
+    let onAdd: ([Int]) -> Void
     /// Adds one to-do to the day; Templates stays open.
-    let onAddOne: (String) -> Void
+    let onAddOne: (Int) -> Void
+    /// Opens one to-do, to see and add its steps.
+    let onOpen: (Int) -> Void
     let onEdit: () -> Void
     /// Share as a List: makes a shared list from this template.
     let onShare: () -> Void
@@ -536,8 +560,8 @@ private struct TemplateDetailView: View {
     }
 
     /// What the button at the bottom adds: every to-do not ticked done.
-    private var titlesToAdd: [String] {
-        template.items.indices.filter { !template.isDone($0) }.map { template.items[$0] }
+    private var indicesToAdd: [Int] {
+        template.items.indices.filter { !template.isDone($0) }
     }
 
     var body: some View {
@@ -663,32 +687,51 @@ private struct TemplateDetailView: View {
             .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 
-    /// One to-do: tap it to tick it done (or not done); ＋ adds it to My Day.
+    /// One to-do: only its tick box ticks it done (or not done); tapping its name opens it, to
+    /// see and add steps; ＋ adds it to My Day.
     private func row(_ index: Int) -> some View {
         let item = template.items[index]
         let isDone = template.isDone(index)
         let tint = RowTint.at(index)
+        let steps = template.steps(at: index)
         return HStack(spacing: 4) {
             Button {
                 toggle(index)
             } label: {
-                HStack(spacing: 4) {
-                    CheckBubble(isOn: isDone, tint: tint.accent, size: 26)
-                        .frame(width: 44, height: 44)
-                    Text(item)
-                        .font(.rounded(.body, weight: .semibold))
-                        .foregroundStyle(isDone ? Palette.inkSoft.opacity(0.75) : Palette.ink)
-                        .strikethrough(isDone, color: tint.accent.opacity(0.7))
-                        .multilineTextAlignment(.leading)
-                        .padding(.vertical, 12)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
+                CheckBubble(isOn: isDone, tint: tint.accent, size: 26)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(item)
             .accessibilityValue(isDone ? "Done" : "Not done")
             .accessibilityHint(isDone ? "Marks the to-do as not done" : "Marks the to-do as done")
+
+            Button {
+                Haptics.tap()
+                onOpen(index)
+            } label: {
+                HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item)
+                            .font(.rounded(.body, weight: .semibold))
+                            .foregroundStyle(isDone ? Palette.inkSoft.opacity(0.75) : Palette.ink)
+                            .strikethrough(isDone, color: tint.accent.opacity(0.7))
+                            .multilineTextAlignment(.leading)
+                        if !steps.titles.isEmpty {
+                            Label("\(steps.doneCount) of \(steps.titles.count) steps", systemImage: "list.bullet")
+                                .font(.rounded(.caption, weight: .semibold))
+                                .foregroundStyle(Palette.inkSoft)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(steps.titles.isEmpty ? item : "\(item), \(steps.doneCount) of \(steps.titles.count) steps")
+            .accessibilityHint("Opens the to-do to see and add steps")
 
             if !isDone {
                 addOneButton(index, item: item, tint: tint)
@@ -816,7 +859,7 @@ private struct TemplateDetailView: View {
     }
 
     private var addButton: some View {
-        let titles = titlesToAdd
+        let titles = indicesToAdd
         return Button {
             onAdd(titles)
         } label: {
@@ -879,7 +922,7 @@ private struct TemplateDetailView: View {
 
     private func addOne(_ index: Int) {
         let item = template.items[index]
-        onAddOne(item)
+        onAddOne(index)
         Haptics.success()
         AccessibilityNotification.Announcement("Added “\(item)” to My Day").post()
         withAnimation(.snappy) { _ = added.insert(index) }
@@ -914,6 +957,8 @@ private struct TemplateEditorView: View {
         var text: String
         /// Ticked done in the template (kept through the edit).
         var isDone = false
+        /// Its steps (kept through the edit, and with it when it moves).
+        var steps = TemplateSteps()
     }
 
     private enum Field: Hashable {
@@ -941,7 +986,7 @@ private struct TemplateEditorView: View {
         _emoji = State(initialValue: template.emoji)
         _category = State(initialValue: template.category)
         _items = State(initialValue: template.items.indices.map {
-            Item(text: template.items[$0], isDone: template.isDone($0))
+            Item(text: template.items[$0], isDone: template.isDone($0), steps: template.steps(at: $0))
         })
     }
 
@@ -956,7 +1001,7 @@ private struct TemplateEditorView: View {
     /// The to-dos to save (blank ones left out), each with whether it is ticked done.
     private var cleanItems: [Item] {
         (items + [Item(text: newItem)])
-            .map { Item(text: $0.text.trimmed, isDone: $0.isDone) }
+            .map { Item(text: $0.text.trimmed, isDone: $0.isDone, steps: $0.steps) }
             .filter { !$0.text.isEmpty }
     }
 
@@ -1188,6 +1233,7 @@ private struct TemplateEditorView: View {
             template.category = category
             template.items = titles
             template.itemsDone = cleanItems.map(\.isDone)
+            template.itemSteps = cleanItems.map(\.steps.stored)
         } else {
             let template = TaskTemplate(name: name.trimmed, emoji: emoji, category: category, items: titles)
             // A new template goes at the end.

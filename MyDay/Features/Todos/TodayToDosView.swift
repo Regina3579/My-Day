@@ -704,7 +704,7 @@ extension TodoSheet {
         case "add": self = .compose(nil, nil)
         case "photo": self = .compose(nil, .photo)
         case "voice": self = .voice(sample: "Remind me to call the doctor tomorrow at 5 PM")
-        case "templates", "template-edit", "template-move", "template-checklist": self = .templates
+        case "templates", "template-edit", "template-move", "template-checklist", "template-steps": self = .templates
         default: return nil
         }
     }

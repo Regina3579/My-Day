@@ -18,6 +18,9 @@ final class TaskTemplate {
     /// Its place in Templates (press and hold a card to move it); ties keep the order they
     /// were made in.
     var sortOrder: Double = 0
+    /// Each to-do's steps (＋ Add Step), by position: one small JSON text per to-do (a missing
+    /// or empty value means no steps). Added in 1.0.1.
+    var itemSteps: [String] = []
 
     init(name: String, emoji: String, category: TaskCategory, items: [String]) {
         self.id = UUID()
@@ -52,9 +55,77 @@ final class TaskTemplate {
         items.indices.filter { isDone($0) }.count
     }
 
-    /// Unticks every to-do, ready to go through the list again.
+    /// Unticks every to-do and step, ready to go through the list again.
     func untickAll() {
         itemsDone = []
+        for index in items.indices where !steps(at: index).titles.isEmpty {
+            var list = steps(at: index)
+            list.done = []
+            setSteps(list, at: index)
+        }
+    }
+
+    /// The steps of the to-do at `index`.
+    func steps(at index: Int) -> TemplateSteps {
+        guard itemSteps.indices.contains(index) else { return TemplateSteps() }
+        return TemplateSteps(stored: itemSteps[index])
+    }
+
+    func setSteps(_ list: TemplateSteps, at index: Int) {
+        guard items.indices.contains(index) else { return }
+        var all = itemSteps
+        if all.count < items.count {
+            all += Array(repeating: "", count: items.count - all.count)
+        }
+        all[index] = list.stored
+        itemSteps = Array(all.prefix(items.count))
+    }
+}
+
+/// The steps inside one of a template's to-dos, with which are ticked done.
+struct TemplateSteps: Codable, Equatable {
+    var titles: [String] = []
+    /// By position; a missing value is not done.
+    var done: [Bool] = []
+
+    init(titles: [String] = [], done: [Bool] = []) {
+        self.titles = titles
+        self.done = done
+    }
+
+    init(stored: String) {
+        let decoded = stored.isEmpty ? nil : stored.data(using: .utf8)
+            .flatMap { try? JSONDecoder().decode(TemplateSteps.self, from: $0) }
+        self = decoded ?? TemplateSteps(titles: [], done: [])
+    }
+
+    /// As saved in `TaskTemplate.itemSteps` ("" when there are none).
+    var stored: String {
+        guard !titles.isEmpty, let data = try? JSONEncoder().encode(self) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func isDone(_ index: Int) -> Bool {
+        done.indices.contains(index) && done[index]
+    }
+
+    var doneCount: Int {
+        titles.indices.filter { isDone($0) }.count
+    }
+
+    mutating func setDone(_ index: Int, _ value: Bool) {
+        guard titles.indices.contains(index) else { return }
+        if done.count < titles.count {
+            done += Array(repeating: false, count: titles.count - done.count)
+        }
+        done[index] = value
+        done = Array(done.prefix(titles.count))
+    }
+
+    mutating func remove(at index: Int) {
+        guard titles.indices.contains(index) else { return }
+        titles.remove(at: index)
+        if done.indices.contains(index) { done.remove(at: index) }
     }
 }
 

@@ -46,11 +46,17 @@ enum TaskActions {
     }
 
     /// Adds one to-do per title to `day`, above the ones already there, in the order given.
-    static func add(titles: [String], category: TaskCategory, to day: Date, in context: ModelContext) {
+    /// `steps[i]`, when given, become the steps of the to-do `titles[i]`.
+    static func add(titles: [String], steps: [[String]] = [], category: TaskCategory, to day: Date,
+                    in context: ModelContext) {
         let top = TaskItem.newestFirstOrder()
         for (index, title) in titles.enumerated() {
             let task = TaskItem(title: title, category: category, date: day)
             task.sortOrder = top - Double(titles.count - index)
+            if steps.indices.contains(index), !steps[index].isEmpty {
+                task.steps = steps[index]
+                task.stepsDone = Array(repeating: false, count: steps[index].count)
+            }
             context.insert(task)
         }
     }

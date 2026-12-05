@@ -116,3 +116,10 @@ enum TodoQuotes {
         quotes[date.dayNumber % quotes.count]
     }
 }
+
+extension Array {
+    /// The element at `index`, or nil when there is none.
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
