@@ -332,6 +332,7 @@ enum DebugLaunchRoute {
         return templateSteps
     }
 
+    @MainActor
     static func takeTemplateChecklist() -> Bool {
         defer { templateChecklist = false }
         return templateChecklist
