@@ -265,6 +265,8 @@ enum DebugLaunchRoute {
     @MainActor private static var healthPrivacy = false
     /// Reorder Categories, over Today's To-Dos ("todos-reorder").
     @MainActor private static var reorderCategories = false
+    /// The ✕s on the categories and Delete “Work”?, on Today's To-Dos ("todos-delete-category").
+    @MainActor private static var deleteCategory = false
     /// Scroll Settings to Tips, with Show tips again ("settings-tips").
     @MainActor private static var settingsTips = false
     /// Scroll Settings to Rate My Day ("settings-rate").
@@ -390,6 +392,12 @@ enum DebugLaunchRoute {
     static func takeHealthPrivacy() -> Bool {
         defer { healthPrivacy = false }
         return healthPrivacy
+    }
+
+    @MainActor
+    static func takeDeleteCategory() -> Bool {
+        defer { deleteCategory = false }
+        return deleteCategory
     }
 
     @MainActor
@@ -614,6 +622,9 @@ enum DebugLaunchRoute {
             router.open(.journal)
         case "todos-reorder":
             reorderCategories = true
+            router.open(.todos(today))
+        case "todos-delete-category":
+            deleteCategory = true
             router.open(.todos(today))
         case "journal-lock-offer":
             journalLockOffer = true

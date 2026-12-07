@@ -127,10 +127,13 @@ struct TodayHeaderCard: View {
 
 // MARK: - Category filter
 
-/// "All", the categories in the person's order (`CategoryOrder`), then ＋ to add one. Press
-/// and hold a category for Reorder Categories (drag them into any order) and, on any but
-/// Personal, Delete: its to-dos move to Personal. A deleted built-in category is hidden (its
-/// name can be added again); an added one is removed.
+/// "All", the categories in the person's order (`CategoryOrder`), then ＋ to add one.
+///
+/// Press and hold one category: every category but Personal gets a pink ✕, and a question
+/// pops up for the one held: Delete it (its to-dos move to Personal) or Reorder Categories.
+/// While the ✕s show, tapping a category or its ✕ asks to delete that one; Done puts the row
+/// back. Only the category held reacts, never the whole row. A deleted built-in category is
+/// hidden (its name can be added again); an added one is removed.
 struct CategoryChipBar: View {
     @Binding var selection: CategoryChoice?
     /// The 👤+ button wears a crown: sharing a category is My Day Pro.
@@ -144,18 +147,47 @@ struct CategoryChipBar: View {
     @AppStorage(Prefs.categoryOrder) private var categoryOrder = ""
     @State private var showsNewCategory = false
     @State private var showsReorder = false
-    /// The category whose Delete was chosen, waiting for the person to confirm.
+    /// The category pressed and held (or whose ✕ was tapped), with its Delete question open.
     @State private var pendingDelete: CategoryChoice?
+    /// After a press and hold: the ✕s show on the categories that can be deleted.
+    @State private var isEditing = false
 
     var body: some View {
         HStack(spacing: 0) {
             chips
-            if let selection, let onShare {
+            if isEditing {
+                doneButton
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+            } else if let selection, let onShare {
                 shareButton(selection, onShare)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
         }
         .animation(.snappy, value: selection)
+        .animation(.snappy, value: isEditing)
+    }
+
+    /// Done: hides the ✕s.
+    private var doneButton: some View {
+        Button {
+            Haptics.tap()
+            isEditing = false
+        } label: {
+            Text("Done")
+                .font(.rounded(.subheadline, weight: .bold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(Palette.hotPink.gradient))
+                .shadow(color: Palette.hotPink.opacity(0.3), radius: 6, x: 0, y: 3)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .padding(.leading, 6)
+        .padding(.trailing, 16)
+        .padding(.bottom, 8)
+        .accessibilityHint("Stops deleting categories")
     }
 
     /// 👤+ as in Microsoft To Do: shares the chosen category with family and friends.
@@ -193,14 +225,18 @@ struct CategoryChipBar: View {
             HStack(spacing: 8) {
                 CategoryChip(title: "All", icon: nil, tint: Palette.hotPink, isOn: selection == nil) {
                     selection = nil
+                    isEditing = false
                 }
                 ForEach(arranged, id: \.key) { choice in
                     menuChip(choice)
                 }
-                addChip
+                if !isEditing {
+                    addChip
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 2)
+            // Room for the ✕s above the categories.
+            .padding(.top, 8)
             .padding(.bottom, 10)
         }
         .sheet(isPresented: $showsNewCategory) {
@@ -211,6 +247,11 @@ struct CategoryChipBar: View {
         #if DEBUG
         .task {
             if DebugLaunchRoute.takeReorderCategories() { showsReorder = true }
+            if DebugLaunchRoute.takeDeleteCategory() {
+                try? await Task.sleep(for: .seconds(0.6))
+                isEditing = true
+                pendingDelete = arranged.first(where: canDelete)
+            }
         }
         #endif
         .sheet(isPresented: $showsReorder) {
@@ -230,48 +271,74 @@ struct CategoryChipBar: View {
         CategoryOrder.arrange(customs: customs, hidden: hiddenCategories, order: categoryOrder)
     }
 
-    /// A chip with Reorder Categories and Delete on press and hold (no Delete on Personal,
-    /// where to-dos go). The delete question is attached to the chip itself, so on iPhone and
-    /// iPad it points at the category that was pressed and names it.
+    /// One category. Press and hold it (only it, not the row) to show the ✕s and ask about
+    /// deleting it. The question is attached to the chip itself, so on iPad it points at the
+    /// category that was held and names it.
     private func menuChip(_ choice: CategoryChoice) -> some View {
-        chip(choice)
-            .contextMenu {
-                Button {
-                    showsReorder = true
-                } label: {
-                    Label("Reorder Categories", systemImage: "arrow.left.arrow.right")
-                }
-                if canDelete(choice) {
-                    Button(role: .destructive) {
-                        pendingDelete = choice
-                    } label: {
-                        Label("Delete “\(choice.label)”", systemImage: "trash")
-                    }
-                } else {
-                    // Personal keeps the to-dos of deleted categories, so it stays.
-                    Button {} label: {
-                        Label("Personal can’t be deleted", systemImage: "lock")
-                    }
-                    .disabled(true)
-                }
+        let deletable = canDelete(choice)
+        return CategoryChip(title: choice.label, icon: choice.emoji, art: choice.art, tint: choice.color,
+                            textTint: choice.textColor, isOn: selection == choice && !isEditing) {
+            if isEditing {
+                // While the ✕s show, a tap asks about that category (also the lift after the hold).
+                pendingDelete = choice
+            } else {
+                selection = selection == choice ? nil : choice
             }
-            .confirmationDialog("Delete “\(choice.label)”?", isPresented: deleteBinding(for: choice),
-                                titleVisibility: .visible) {
+        }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                Haptics.success()
+                withAnimation(.snappy) { isEditing = true }
+                pendingDelete = choice
+            }
+        )
+        .overlay(alignment: .topTrailing) {
+            if isEditing && deletable {
+                deleteBadge(choice)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+        }
+        .accessibilityAction(named: deletable ? "Delete \(choice.label)" : "Reorder Categories") {
+            if deletable { pendingDelete = choice } else { showsReorder = true }
+        }
+        .confirmationDialog(deletable ? "Delete “\(choice.label)”?" : "Personal can’t be deleted",
+                            isPresented: deleteBinding(for: choice), titleVisibility: .visible) {
+            if deletable {
                 Button("Delete “\(choice.label)”", role: .destructive) { delete(choice) }
-            } message: {
-                Text("Its to-dos stay, in Personal.")
             }
+            Button("Reorder Categories") {
+                isEditing = false
+                showsReorder = true
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(deletable ? "Its to-dos stay, in Personal." : "To-dos from deleted categories go to Personal.")
+        }
+    }
+
+    /// The pink ✕ on a category while deleting.
+    private func deleteBadge(_ choice: CategoryChoice) -> some View {
+        Button {
+            Haptics.tap()
+            pendingDelete = choice
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .heavy))
+                .foregroundStyle(Color.white)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color(hex: 0xE5395F)))
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                .shadow(color: Color.black.opacity(0.15), radius: 2, x: 0, y: 1)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.86))
+        .offset(x: 10, y: -10)
+        .accessibilityLabel("Delete \(choice.label)")
     }
 
     private func canDelete(_ choice: CategoryChoice) -> Bool {
         ReorderCategoriesSheet.canDelete(choice)
-    }
-
-    private func chip(_ choice: CategoryChoice) -> some View {
-        CategoryChip(title: choice.label, icon: choice.emoji, art: choice.art, tint: choice.color, textTint: choice.textColor,
-                     isOn: selection == choice) {
-            selection = selection == choice ? nil : choice
-        }
     }
 
     private var addChip: some View {
