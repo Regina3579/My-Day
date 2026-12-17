@@ -359,7 +359,8 @@ struct TodaysPriorityView: View {
     private func add(_ text: String) {
         let clean = text.trimmed
         guard !clean.isEmpty else { return }
-        let nextOrder = (priorities.map(\.order).max() ?? -1) + 1
+        // New priorities go at the top of the list.
+        let nextOrder = Priority.topOrder(among: priorities)
         withAnimation(.snappy) {
             context.insert(Priority(title: clean, date: day, order: nextOrder))
         }

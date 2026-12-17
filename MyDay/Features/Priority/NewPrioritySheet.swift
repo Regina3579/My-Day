@@ -103,13 +103,12 @@ struct NewPrioritySheet: View {
         dismiss()
     }
 
-    /// One past the highest position already used on `day`.
+    /// The top of `day`'s list: new priorities (and ones moved to another day) come first.
     private func nextOrder(on day: Date) -> Int {
         let start = day.startOfDay
         let end = start.nextDay
         let descriptor = FetchDescriptor<Priority>(predicate: #Predicate { $0.date >= start && $0.date < end })
-        let orders = ((try? context.fetch(descriptor)) ?? []).map(\.order)
-        return (orders.max() ?? -1) + 1
+        return Priority.topOrder(among: (try? context.fetch(descriptor)) ?? [])
     }
 
     private func deletePriority() {

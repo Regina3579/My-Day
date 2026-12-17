@@ -35,12 +35,12 @@ enum TaskActions {
         context.delete(task)
     }
 
-    /// Turns a to-do into one of the day's priorities (added at the end of the list).
+    /// Turns a to-do into one of the day's priorities (added at the top of the list).
     static func moveToPriority(_ task: TaskItem, in context: ModelContext) {
         let start = task.date.startOfDay
         let end = start.nextDay
         let sameDay = FetchDescriptor<Priority>(predicate: #Predicate { $0.date >= start && $0.date < end })
-        let nextOrder = (((try? context.fetch(sameDay)) ?? []).map(\.order).max() ?? -1) + 1
+        let nextOrder = Priority.topOrder(among: (try? context.fetch(sameDay)) ?? [])
         context.insert(Priority(title: task.title, date: start, order: nextOrder))
         delete(task, in: context)
     }
