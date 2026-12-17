@@ -159,11 +159,16 @@ struct TaskPhotoPanel: View {
 
     var body: some View {
         if images.isEmpty && !isLoading {
-            HStack(spacing: 10) {
-                if CameraAccess.isAvailable {
-                    PhotoSourceButton(emoji: "📸", title: "Take Photo", action: onTake)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    if CameraAccess.isAvailable {
+                        PhotoSourceButton(emoji: "📸", title: "Take Photo", action: onTake)
+                    }
+                    PhotoSourceButton(emoji: "🖼️", title: "Choose Photos", action: onChoose)
                 }
-                PhotoSourceButton(emoji: "🖼️", title: "Choose Photos", action: onChoose)
+                Text("Add up to \(TaskItem.maxPhotos) photos · choose several at once")
+                    .font(.rounded(.caption, weight: .semibold))
+                    .foregroundStyle(Palette.inkSoft)
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
