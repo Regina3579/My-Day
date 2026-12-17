@@ -41,7 +41,10 @@ enum TaskActions {
         let end = start.nextDay
         let sameDay = FetchDescriptor<Priority>(predicate: #Predicate { $0.date >= start && $0.date < end })
         let nextOrder = Priority.topOrder(among: (try? context.fetch(sameDay)) ?? [])
-        context.insert(Priority(title: task.title, date: start, order: nextOrder))
+        let priority = Priority(title: task.title, date: start, order: nextOrder)
+        // A starred to-do stays starred.
+        priority.isImportant = task.isImportant
+        context.insert(priority)
         delete(task, in: context)
     }
 

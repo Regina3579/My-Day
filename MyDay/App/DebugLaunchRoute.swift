@@ -66,7 +66,9 @@ enum DebugLaunchRoute {
         context.insert(plants)
         plants.customCategory = home
         context.insert(Priority(title: "Finish the project report ⭐", date: today, order: 0))
-        context.insert(Priority(title: "Call Mom 💕", date: today, order: 1))
+        let callMom = Priority(title: "Call Mom 💕", date: today, order: 1)
+        callMom.isImportant = true
+        context.insert(callMom)
         let yoga = Priority(title: "Morning yoga 🧘‍♀️", date: today, order: 2)
         yoga.toggleCompleted()
         context.insert(yoga)

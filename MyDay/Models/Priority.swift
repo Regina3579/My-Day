@@ -12,6 +12,8 @@ final class Priority {
     /// already there, so it comes at the top (it can go below 0).
     var order: Int = 0
     var isCompleted: Bool = false
+    /// Marked with the ☆ on its card; important priorities are listed first.
+    var isImportant: Bool = false
     var completedAt: Date?
     var createdAt: Date = Date()
 

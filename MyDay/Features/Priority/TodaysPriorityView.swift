@@ -49,10 +49,11 @@ struct TodaysPriorityView: View {
 
     private var doneCount: Int { priorities.filter(\.isCompleted).count }
 
-    /// Priorities still to do, in the person's order. One ticked a moment ago still sits
-    /// here until it slides into Completed.
+    /// Priorities still to do, in the person's order, important ones (★) first, as on To-Dos.
+    /// One ticked a moment ago still sits here until it slides into Completed.
     private var openRows: [Priority] {
-        priorities.filter { !$0.isCompleted || settling.contains($0.persistentModelID) }
+        let unfinished = priorities.filter { !$0.isCompleted || settling.contains($0.persistentModelID) }
+        return unfinished.filter(\.isImportant) + unfinished.filter { !$0.isImportant }
     }
 
     /// Finished priorities, in the order they were ticked: listed under "Completed" when it
@@ -320,6 +321,7 @@ struct TodaysPriorityView: View {
     private func row(_ priority: Priority, rank: Int?) -> some View {
         PriorityCard(rank: rank, priority: priority,
                      onToggle: { toggle(priority) },
+                     onImportant: { toggleImportant(priority) },
                      onOpen: { editing = priority })
             .plainListRow(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
             .swipeActions(edge: .trailing) {
@@ -430,6 +432,14 @@ struct TodaysPriorityView: View {
             }
         }
         Haptics.success()
+    }
+
+    /// ☆ / ★: important priorities move to the top of the list.
+    private func toggleImportant(_ priority: Priority) {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+            priority.isImportant.toggle()
+        }
+        AccessibilityNotification.Announcement(priority.isImportant ? "Marked important" : "No longer important").post()
     }
 
     /// Press-and-hold reordering of the open priorities; the finished ones keep their order
@@ -693,6 +703,7 @@ struct PriorityCard: View {
     let rank: Int?
     let priority: Priority
     let onToggle: () -> Void
+    let onImportant: () -> Void
     let onOpen: () -> Void
 
     /// Goes up each time the priority is ticked; every change pops two little hearts.
@@ -727,6 +738,10 @@ struct PriorityCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
                 .accessibilityAddTraits(.isButton)
+
+            if !priority.isCompleted {
+                importantButton
+            }
 
             Button(action: onToggle) {
                 CheckBubble(isOn: priority.isCompleted, tint: Palette.honey, size: 26)
@@ -765,6 +780,30 @@ struct PriorityCard: View {
             }
         }
     }
+
+    /// ☆ / ★, as on a to-do: important priorities move to the top of the list.
+    private var importantButton: some View {
+        Button {
+            Haptics.tap()
+            onImportant()
+        } label: {
+            Image(systemName: priority.isImportant ? "star.fill" : "star")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(priority.isImportant ? AnyShapeStyle(Self.importantFill)
+                                                      : AnyShapeStyle(Palette.honey.opacity(0.6)))
+                .shadow(color: Color(hex: 0xFFB800).opacity(priority.isImportant ? 0.45 : 0), radius: 3, x: 0, y: 1)
+                .symbolEffect(.bounce, value: priority.isImportant)
+                .frame(width: 32, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Important")
+        .accessibilityValue(priority.isImportant ? "On" : "Off")
+        .accessibilityHint(priority.isImportant ? "Stops listing it first" : "Lists it first")
+    }
+
+    private static let importantFill = LinearGradient(colors: [Color(hex: 0xFFD84D), Color(hex: 0xFFA800)],
+                                                      startPoint: .top, endPoint: .bottom)
 }
 
 /// No white haze at the top (iOS 26's scroll edge effect) while the picture shows there.
